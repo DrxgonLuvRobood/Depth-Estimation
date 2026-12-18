@@ -1,0 +1,87 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TensorFlow.js Test</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0"></script>
+</head>
+<body>
+    <h1>TensorFlow.js Image Classification Test</h1>
+    <input type="file" id="imageUploader" accept="image/*" disabled />
+    <div id="result">
+        <p>Loading model...</p>
+    </div>
+    <img id="uploadedImage" style="max-width: 300px; display: none;" alt="Uploaded Preview" />
+
+    <script>
+        const MODEL_URL = 'https://tfhub.dev/google/tfjs-model/imagenet/mobilenet_v2_100_224/classification/3/default/1';
+        const LABELS_URL = 'https://storage.googleapis.com/download.tensorflow.org/data/imagenet_class_index.json';
+
+        const imageUploader = document.getElementById('imageUploader');
+        const resultDiv = document.getElementById('result');
+        const uploadedImage = document.getElementById('uploadedImage');
+
+        async function classifyImage(model, labels, imgElement) {
+            // เตรียมรูป: ย่อเป็น 224x224, ค่าสีอยู่ช่วง 0-1, เพิ่มมิติ batch
+            // แล้วใช้ softmax แปลงผลเป็นความน่าจะเป็น
+            const probs = tf.tidy(() => {
+                const input = tf.browser.fromPixels(imgElement)
+                    .resizeBilinear([224, 224])
+                    .toFloat()
+                    .div(255)
+                    .expandDims();
+                return tf.softmax(model.predict(input));
+            });
+            const data = await probs.data();
+            probs.dispose();
+
+            // หาช่องที่ค่าสูงสุด
+            let best = 0;
+            for (let i = 1; i < data.length; i++) {
+                if (data[i] > data[best]) best = i;
+            }
+
+            // โมเดลมี 1001 ช่อง (ช่องแรกคือ background) แต่ไฟล์ชื่อมี 1000 ชื่อ
+            const offset = data.length - 1000;
+            const classIndex = best - offset;
+            const label = classIndex >= 0 ? labels[classIndex][1] : 'background';
+
+            resultDiv.innerHTML = `
+                <p>Prediction: <strong>${label}</strong></p>
+                <p>Confidence: ${(data[best] * 100).toFixed(2)}%</p>
+            `;
+        }
+
+        async function main() {
+            try {
+                const model = await tf.loadGraphModel(MODEL_URL, { fromTFHub: true });
+                const labels = await fetch(LABELS_URL).then(res => res.json());
+
+                resultDiv.innerHTML = '<p>Model ready. Upload an image to classify.</p>';
+                imageUploader.disabled = false;
+
+                imageUploader.addEventListener('change', async (event) => {
+                    const file = event.target.files[0];
+                    if (!file) return;
+
+                    resultDiv.innerHTML = '<p>Classifying...</p>';
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        uploadedImage.src = e.target.result;
+                        uploadedImage.style.display = 'block';
+                        uploadedImage.onload = () => classifyImage(model, labels, uploadedImage);
+                    };
+                    reader.readAsDataURL(file);
+                });
+            } catch (err) {
+                resultDiv.innerHTML = `<p style="color:red">Error: ${err.message}</p>`;
+                console.error(err);
+            }
+        }
+
+        main();
+    </script>
+</body>
+</html>
